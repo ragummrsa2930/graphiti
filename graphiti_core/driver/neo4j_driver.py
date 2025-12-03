@@ -98,15 +98,19 @@ class Neo4jDriver(GraphDriver):
 
         index_queries: list[LiteralString] = range_indices + fulltext_indices
 
-        await semaphore_gather(
-            *[
-                self.execute_query(
-                    query,
-                )
-                for query in index_queries
-            ]
-        )
-    
+        # Execute index creation queries with error handling for already-existing indices
+        results = []
+        for query in index_queries:
+            try:
+                result = await self.execute_query(query)
+                results.append(result)
+            except Exception as e:
+                # Log but don't fail if index already exists or other non-critical errors
+                logger.warning(f'Index creation query failed (may already exist): {e}')
+                logger.debug(f'Query: {query}')
+
+        return results
+
     async def health_check(self) -> None:
         """Check Neo4j connectivity by running the driver's verify_connectivity method."""
         try:

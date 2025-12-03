@@ -17,15 +17,8 @@ LABEL org.opencontainers.image.source="https://github.com/getzep/graphiti"
 LABEL org.opencontainers.image.documentation="https://github.com/getzep/graphiti/tree/main/server"
 LABEL io.graphiti.core.version="${GRAPHITI_VERSION}"
 
-# Install uv using the installer script
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-
-ADD https://astral.sh/uv/install.sh /uv-installer.sh
-RUN sh /uv-installer.sh && rm /uv-installer.sh
-ENV PATH="/root/.local/bin:$PATH"
+# Install uv using pip (more reliable in containerized environments)
+RUN pip install --no-cache-dir uv
 
 # Configure uv for runtime
 ENV UV_COMPILE_BYTECODE=1 \
@@ -40,25 +33,26 @@ WORKDIR /app
 COPY ./server/pyproject.toml ./server/README.md ./server/uv.lock ./
 COPY ./server/graph_service ./graph_service
 
-# Install server dependencies (without graphiti-core from lockfile)
-# Then install graphiti-core from PyPI at the desired version
-# This prevents the stale lockfile from pinning an old graphiti-core version
+# Install server dependencies first
 ARG INSTALL_FALKORDB=false
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev && \
-    if [ -n "$GRAPHITI_VERSION" ]; then \
-        if [ "$INSTALL_FALKORDB" = "true" ]; then \
-            uv pip install --system --upgrade "graphiti-core[falkordb]==$GRAPHITI_VERSION"; \
-        else \
-            uv pip install --system --upgrade "graphiti-core==$GRAPHITI_VERSION"; \
-        fi; \
+    uv sync --frozen --no-dev
+
+# Copy local graphiti-core source code
+COPY ./graphiti_core /tmp/graphiti_core
+COPY ./pyproject.toml /tmp/pyproject.toml
+COPY ./README.md /tmp/README.md
+
+# Install graphiti-core from lockfile first (to get dependencies)
+# Then overwrite with local source files
+RUN cd /tmp && \
+    if [ "$INSTALL_FALKORDB" = "true" ]; then \
+        uv pip install --system graphiti-core[falkordb]; \
     else \
-        if [ "$INSTALL_FALKORDB" = "true" ]; then \
-            uv pip install --system --upgrade "graphiti-core[falkordb]"; \
-        else \
-            uv pip install --system --upgrade graphiti-core; \
-        fi; \
-    fi
+        uv pip install --system graphiti-core; \
+    fi && \
+    # Now overwrite the installed package with our local source
+    cp -r /tmp/graphiti_core/* /app/.venv/lib/python3.12/site-packages/graphiti_core/
 
 # Change ownership to app user
 RUN chown -R app:app /app

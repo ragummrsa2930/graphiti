@@ -1,8 +1,7 @@
 import asyncio
-from contextlib import asynccontextmanager
 from functools import partial
 
-from fastapi import APIRouter, FastAPI, status
+from fastapi import APIRouter, status
 from graphiti_core.nodes import EpisodeType  # type: ignore
 from graphiti_core.utils.maintenance.graph_data_operations import clear_data  # type: ignore
 
@@ -20,8 +19,18 @@ class AsyncWorker:
             try:
                 print(f'Got a job: (size of remaining queue: {self.queue.qsize()})')
                 job = await self.queue.get()
-                await job()
+                try:
+                    await job()
+                    print('Job completed successfully')
+                except Exception as e:
+                    print(f'ERROR processing job: {e}')
+                    import traceback
+
+                    traceback.print_exc()
+                finally:
+                    self.queue.task_done()
             except asyncio.CancelledError:
+                print('Worker cancelled, shutting down...')
                 break
 
     async def start(self):
@@ -38,14 +47,9 @@ class AsyncWorker:
 async_worker = AsyncWorker()
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
-    await async_worker.start()
-    yield
-    await async_worker.stop()
-
-
-router = APIRouter(lifespan=lifespan)
+# Note: async_worker is started/stopped in main.py's app lifespan
+# Router lifespans are not executed by FastAPI when using app.include_router()
+router = APIRouter()
 
 
 @router.post('/messages', status_code=status.HTTP_202_ACCEPTED)

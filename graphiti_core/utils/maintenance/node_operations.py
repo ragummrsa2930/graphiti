@@ -180,10 +180,12 @@ async def extract_nodes(
     for extracted_entity in filtered_extracted_entities:
         type_id = extracted_entity.entity_type_id
         if 0 <= type_id < len(entity_types_context):
-            entity_type_name = entity_types_context[extracted_entity.entity_type_id].get(
-                'entity_type_name'
-            )
+            entity_type_name = entity_types_context[type_id].get('entity_type_name')
         else:
+            logger.warning(
+                f'Entity type ID {type_id} out of range (0-{len(entity_types_context) - 1}) '
+                f'for entity "{extracted_entity.name}". Using default "Entity" type.'
+            )
             entity_type_name = 'Entity'
 
         # Check if this entity type should be excluded

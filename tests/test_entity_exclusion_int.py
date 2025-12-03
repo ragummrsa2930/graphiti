@@ -14,17 +14,71 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import logging
+import os
 from datetime import datetime, timezone
 
 import pytest
+from dotenv import load_dotenv
+from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
+from graphiti_core.embedder.openai import OpenAIEmbedder, OpenAIEmbedderConfig
 from graphiti_core.graphiti import Graphiti
 from graphiti_core.helpers import validate_excluded_entity_types
+from graphiti_core.llm_client.config import LLMConfig
+from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient
+from graphiti_core.search.search_config_recipes import COMBINED_HYBRID_SEARCH_RRF
 from tests.helpers_test import drivers, get_driver
+
+# Load environment variables from .env file
+load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 pytestmark = pytest.mark.integration
 pytest_plugins = ('pytest_asyncio',)
+
+
+def get_ollama_client():
+    """Create an LLM client configured for Ollama."""
+    # Read from environment or use defaults
+    base_url = os.getenv('OPENAI_BASE_URL', 'http://localhost:11434/v1')
+    model = os.getenv('MODEL_NAME', 'qwen2.5:7b')
+
+    logger.info(f'Configuring Ollama LLM client: base_url={base_url}, model={model}')
+
+    # Create AsyncOpenAI client with timeout
+    openai_client = AsyncOpenAI(
+        api_key='ollama',
+        base_url=base_url,
+        timeout=120.0,
+    )
+
+    config = LLMConfig(
+        api_key='ollama',
+        base_url=base_url,
+        model=model,
+        max_tokens=2048,
+        temperature=0.1,
+    )
+    return OpenAIGenericClient(config=config, client=openai_client)
+
+
+def get_ollama_embedder():
+    """Create an embedder configured for Ollama."""
+    # Read from environment or use defaults
+    base_url = os.getenv('EMBED_URL', 'http://localhost:11434/v1')
+    model = os.getenv('EMBEDDING_MODEL_NAME', 'nomic-embed-text')
+
+    logger.info(f'Configuring Ollama embedder: base_url={base_url}, model={model}')
+
+    config = OpenAIEmbedderConfig(
+        api_key='ollama',
+        base_url=base_url,
+        embedding_model=model,
+    )
+    return OpenAIEmbedder(config=config)
 
 
 # Test entity type definitions
@@ -63,7 +117,14 @@ class Location(BaseModel):
 )
 async def test_exclude_default_entity_type(driver):
     """Test excluding the default 'Entity' type while keeping custom types."""
-    graphiti = Graphiti(graph_driver=get_driver(driver))
+    llm_client = get_ollama_client()
+    embedder = get_ollama_embedder()
+    
+    graphiti = Graphiti(
+        graph_driver=get_driver(driver),
+        llm_client=llm_client,
+        embedder=embedder,
+    )
 
     try:
         await graphiti.build_indices_and_constraints()
@@ -94,7 +155,9 @@ async def test_exclude_default_entity_type(driver):
 
         # Search for nodes to verify only custom types were created
         search_results = await graphiti.search_(
-            query='John Smith Acme Corporation', group_ids=['test_exclude_default']
+            query='John Smith Acme Corporation',
+            group_ids=['test_exclude_default'],
+            config=COMBINED_HYBRID_SEARCH_RRF,
         )
 
         # Check that entities were created but with specific types, not default 'Entity'
@@ -120,7 +183,14 @@ async def test_exclude_default_entity_type(driver):
 )
 async def test_exclude_specific_custom_types(driver):
     """Test excluding specific custom entity types while keeping others."""
-    graphiti = Graphiti(graph_driver=get_driver(driver))
+    llm_client = get_ollama_client()
+    embedder = get_ollama_embedder()
+    
+    graphiti = Graphiti(
+        graph_driver=get_driver(driver),
+        llm_client=llm_client,
+        embedder=embedder,
+    )
 
     try:
         await graphiti.build_indices_and_constraints()
@@ -151,7 +221,9 @@ async def test_exclude_specific_custom_types(driver):
 
         # Search for nodes to verify only Person and Entity types were created
         search_results = await graphiti.search_(
-            query='Sarah Johnson Google San Francisco', group_ids=['test_exclude_custom']
+            query='Sarah Johnson Google San Francisco',
+            group_ids=['test_exclude_custom'],
+            config=COMBINED_HYBRID_SEARCH_RRF,
         )
 
         found_nodes = search_results.nodes
@@ -183,7 +255,14 @@ async def test_exclude_specific_custom_types(driver):
 )
 async def test_exclude_all_types(driver):
     """Test excluding all entity types (edge case)."""
-    graphiti = Graphiti(graph_driver=get_driver(driver))
+    llm_client = get_ollama_client()
+    embedder = get_ollama_embedder()
+    
+    graphiti = Graphiti(
+        graph_driver=get_driver(driver),
+        llm_client=llm_client,
+        embedder=embedder,
+    )
 
     try:
         await graphiti.build_indices_and_constraints()
@@ -208,7 +287,9 @@ async def test_exclude_all_types(driver):
 
         # Search for nodes - should find very few or none from this episode
         search_results = await graphiti.search_(
-            query='John Microsoft', group_ids=['test_exclude_all']
+            query='John Microsoft',
+            group_ids=['test_exclude_all'],
+            config=COMBINED_HYBRID_SEARCH_RRF,
         )
 
         # There should be minimal to no entities created
@@ -231,7 +312,14 @@ async def test_exclude_all_types(driver):
 )
 async def test_exclude_no_types(driver):
     """Test normal behavior when no types are excluded (baseline test)."""
-    graphiti = Graphiti(graph_driver=get_driver(driver))
+    llm_client = get_ollama_client()
+    embedder = get_ollama_embedder()
+    
+    graphiti = Graphiti(
+        graph_driver=get_driver(driver),
+        llm_client=llm_client,
+        embedder=embedder,
+    )
 
     try:
         await graphiti.build_indices_and_constraints()
@@ -256,7 +344,9 @@ async def test_exclude_no_types(driver):
 
         # Search for nodes - should find entities of all types
         search_results = await graphiti.search_(
-            query='Alice Smith TechCorp', group_ids=['test_exclude_none']
+            query='Alice Smith TechCorp',
+            group_ids=['test_exclude_none'],
+            config=COMBINED_HYBRID_SEARCH_RRF,
         )
 
         found_nodes = search_results.nodes
@@ -340,7 +430,9 @@ async def _cleanup_test_nodes(graphiti: Graphiti, group_id: str):
     """Helper function to clean up test nodes."""
     try:
         # Get all nodes for this group
-        search_results = await graphiti.search_(query='*', group_ids=[group_id])
+        search_results = await graphiti.search_(
+            query='*', group_ids=[group_id], config=COMBINED_HYBRID_SEARCH_RRF
+        )
 
         # Delete all found nodes
         for node in search_results.nodes:

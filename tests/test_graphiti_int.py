@@ -15,18 +15,71 @@ limitations under the License.
 """
 
 import logging
+import os
 import sys
 
 import pytest
+from dotenv import load_dotenv
+from openai import AsyncOpenAI
 
+from graphiti_core.embedder.openai import OpenAIEmbedder, OpenAIEmbedderConfig
 from graphiti_core.graphiti import Graphiti
+from graphiti_core.llm_client.config import LLMConfig
+from graphiti_core.llm_client.openai_generic_client import OpenAIGenericClient
+from graphiti_core.search.search_config_recipes import COMBINED_HYBRID_SEARCH_RRF
 from graphiti_core.search.search_filters import ComparisonOperator, DateFilter, SearchFilters
 from graphiti_core.search.search_helpers import search_results_to_context_string
 from graphiti_core.utils.datetime_utils import utc_now
 from tests.helpers_test import GraphProvider
 
+# Load environment variables from .env file
+load_dotenv()
+
+logger = logging.getLogger(__name__)
+
 pytestmark = pytest.mark.integration
 pytest_plugins = ('pytest_asyncio',)
+
+
+def get_ollama_client():
+    """Create an LLM client configured for Ollama."""
+    # Read from environment or use defaults
+    base_url = os.getenv('OPENAI_BASE_URL', 'http://localhost:11434/v1')
+    model = os.getenv('MODEL_NAME', 'qwen2.5:7b')
+
+    logger.info(f'Configuring Ollama LLM client: base_url={base_url}, model={model}')
+
+    # Create AsyncOpenAI client with timeout
+    openai_client = AsyncOpenAI(
+        api_key='ollama',
+        base_url=base_url,
+        timeout=120.0,
+    )
+
+    config = LLMConfig(
+        api_key='ollama',
+        base_url=base_url,
+        model=model,
+        max_tokens=2048,
+        temperature=0.1,
+    )
+    return OpenAIGenericClient(config=config, client=openai_client)
+
+
+def get_ollama_embedder():
+    """Create an embedder configured for Ollama."""
+    # Read from environment or use defaults
+    base_url = os.getenv('EMBED_URL', 'http://localhost:11434/v1')
+    model = os.getenv('EMBEDDING_MODEL_NAME', 'nomic-embed-text')
+
+    logger.info(f'Configuring Ollama embedder: base_url={base_url}, model={model}')
+
+    config = OpenAIEmbedderConfig(
+        api_key='ollama',
+        base_url=base_url,
+        embedding_model=model,
+    )
+    return OpenAIEmbedder(config=config)
 
 
 def setup_logging():
@@ -56,7 +109,16 @@ async def test_graphiti_init(graph_driver):
         pytest.skip('Skipping as tests fail on Falkordb')
 
     logger = setup_logging()
-    graphiti = Graphiti(graph_driver=graph_driver)
+    
+    # Initialize Graphiti with Ollama clients
+    llm_client = get_ollama_client()
+    embedder = get_ollama_embedder()
+    
+    graphiti = Graphiti(
+        graph_driver=graph_driver,
+        llm_client=llm_client,
+        embedder=embedder,
+    )
 
     await graphiti.build_indices_and_constraints()
 
@@ -72,6 +134,7 @@ async def test_graphiti_init(graph_driver):
     results = await graphiti.search_(
         query='Who is Tania',
         search_filter=search_filter,
+        config=COMBINED_HYBRID_SEARCH_RRF,  # Use RRF instead of cross-encoder for Ollama
     )
 
     pretty_results = search_results_to_context_string(results)
